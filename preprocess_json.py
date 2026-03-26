@@ -19,7 +19,6 @@ def create_embedding(text_list):
 jsons = os.listdir("jsons")  # List all the jsons 
 my_dicts = []
 chunk_id = 0
-num=0
 
 for json_file in jsons:
     with open(f"jsons/{json_file}") as f:
@@ -32,9 +31,7 @@ for json_file in jsons:
         chunk['embedding'] = embeddings[i]
         chunk_id += 1
         my_dicts.append(chunk) 
-    num+=1 
-    if(num==5):
-        break; 
+    
 
 df = pd.DataFrame.from_records(my_dicts) #Converting the dict into a data frame
 #Saving the df
