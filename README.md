@@ -484,4 +484,5 @@ The system will return a response like:
 
 **Author:** [sagnik-sys](https://github.com/sagnik-sys)  
 **Repo:** [https://github.com/sagnik-sys/Semantic-video-RAG-system](https://github.com/sagnik-sys/Semantic-video-RAG-system) 
+
 **Contact Information:** [sagnikbhattacharyya3@outlook.com](sagnikbhattacharyya3@outlook.com) 
