@@ -1,0 +1,10 @@
+If you’re looking for “what are semantic tags”, this is covered in the video:
+
+ Video 11 – Semantic Tags in HTML
+
+Here’s exactly where you should jump:
+
+ 0:40 – 1:05 → The instructor introduces and explains what semantic tags are
+ ~0:59 – 1:05 → Key idea: Semantic tags help browsers and web crawlers understand your website structure properly
+ ~7:52 (472 sec) → Mentions that semantic tags were introduced in HTML5
+ ~3:50 – 4:00 (230 sec) → Explains why we use semantic tags
