@@ -24,7 +24,8 @@ Semantic-video-RAG-system/
 ├── process_video.py       # Stage 1: Convert videos to MP3 using ffmpeg
 ├── creating_chunks.py     # Stage 2: Transcribe audio → timestamped JSON chunks
 ├── preprocess_json.py     # Stage 3: Generate embeddings and save as .joblib
-├── RAG.py                 # Stage 4: Query pipeline — retrieve + LLM response
+├── RAG.py                 # Stage 4: Query pipeline — retrieve + LLM response (TOP K)
+├── RAG_dynamic_K.py       # Stage 4: Query pipeline — retrieve + LLM response (Dynamic K)
 ├── read_chunks_demo.py    # Demo: Test embedding API connectivity
 ├── speech_to_text.py      # Standalone: Single-file transcription test
 ├── Input and Output/      # Sample input/output artifacts
@@ -119,91 +120,60 @@ joblib.dump(df, "embedding.joblib")
 
 ---
 
-### Stage 4 — `RAG.py`
-The core RAG query engine. Takes a natural language prompt, embeds it, computes cosine similarity against all stored chunk embeddings, retrieves the top 10 most relevant chunks, and passes them as context to `deepseek-r1` via Ollama for a human-readable response.
+### Stage 4 — `RAG.py` & `RAG_dynamic_K.py`
+
+The final stage answers user queries using **Retrieval-Augmented Generation (RAG)**. The user's query is embedded using **bge-m3**, and cosine similarity is computed against all stored transcript chunk embeddings. The retrieved chunks are then passed to **deepseek-r1** via Ollama to generate a timestamp-aware response.
+
+The project provides two retrieval strategies:
+
+- **`RAG.py` (Fixed Top-K Retrieval):** Always retrieves the top **K** most similar chunks (default: 10), providing a fixed amount of context for every query.
+
+- **`RAG_dynamic_K.py` (Dynamic-K Retrieval):** Retrieves at least a minimum number of chunks and then includes additional chunks only if their similarity is within a configurable percentage of the best match. This adapts the context size to the query while avoiding irrelevant chunks.
 
 ```python
-prompt = input("Enter Prompt: ")
-prompt_embedding = create_embedding([prompt])[0]
+# Top-K Retrieval
+similarity = similarity.flatten()
 
-similarity = cosine_similarity(np.vstack(df['embedding']), [prompt_embedding]).flatten()
 top = 10
 max_indx = similarity.argsort()[::-1][:top]
-new_df = df.loc[max_indx]
 
-# Context-aware prompt instructs the LLM to cite video title and timestamp
-prompt = f'''Here are video subtitle chunks containing video title, video number,
-start time in seconds, end time in seconds, the text at that time:
-{new_df[["title", "number", "start", "end", "text"]].to_json(orient="records")}
-...
-"{original_prompt}"
-...guide the user to go to that particular video.'''
-
-response = AI_model_response(prompt)["response"]
 ```
 
-Saves both the constructed prompt to `prompt.txt` and the LLM response to `response.txt`.
+```python
+# Dynamic-K Retrieval
+similarity = cosine_similarity(
+    np.vstack(df["embedding"]),
+    [prompt_embedding]
+).flatten()
+
+max_indx = dynamic_k(
+    similarity,
+    min_k=3,
+    max_k=10,
+    relative_threshold=0.85
+)
+```
+
+Both implementations save the generated prompt to **`prompt.txt`** and the LLM response to **`response.txt`**.
 
 **LLM model:** `deepseek-r1` served locally via Ollama at `http://localhost:11434/api/generate`
 
 ---
 
----
+## Cosine Similarity and Retrieval
 
-## Cosine Similarity — How Retrieval Works
-
-Cosine similarity is the core retrieval mechanism in `RAG.py`. Rather than doing a keyword search, it measures the **semantic angle** between two vectors — the stored chunk embedding and the query embedding — regardless of their magnitude.
-
-### The Math
-
-Given two vectors **A** (chunk embedding) and **B** (query embedding):
+Both retrieval methods use **cosine similarity** to measure how semantically similar the user's query is to each transcript chunk.
 
 ```
 cosine_similarity(A, B) = (A · B) / (||A|| × ||B||)
 ```
 
-The result is always between **-1** and **1**:
+The similarity scores are then used differently:
 
-| Score | Meaning |
-|-------|---------|
-| `1.0` | Vectors point in the exact same direction — semantically identical |
-| `~0.7–0.9` | Highly similar meaning |
-| `~0.4–0.6` | Loosely related |
-| `0.0` | Completely unrelated |
-| `< 0` | Opposite meaning (rare for text) |
+- **Top-K Retrieval:** Sorts the chunks by similarity and always selects the top **K** results.
+- **Dynamic-K Retrieval:** Computes a similarity cutoff relative to the best match and retrieves only chunks above that cutoff, while respecting configurable minimum and maximum limits.
 
-### How It's Used in This Project
-
-```python
-from sklearn.metrics.pairwise import cosine_similarity
-import numpy as np
-
-# Stack all stored chunk embeddings into a 2D matrix
-# Shape: (num_chunks, embedding_dim)
-all_embeddings = np.vstack(df['embedding'])
-
-# Embed the user's query → shape: (1, embedding_dim)
-prompt_embedding = create_embedding([prompt])[0]
-
-# Compute similarity of query against every chunk
-similarity = cosine_similarity(all_embeddings, [prompt_embedding]).flatten()
-
-# Rank chunks by score, take top 10
-top = 10
-max_indx = similarity.argsort()[::-1][:top]
-best_chunks = df.loc[max_indx]
-```
-
-### Why Not Just Use Keywords?
-
-The `bge-m3` embedding model encodes **meaning**, not words. This means:
-
-- A query like *"how do I loop through a list?"* will match a chunk that says *"iterating over arrays"* — even though no word overlaps.
-- It also works across languages since Whisper translated Hindi audio to English before embedding.
-
-### Why Top 10?
-
-Retrieving 10 chunks gives the LLM enough context to reason across multiple parts of the video course without exceeding token limits. The chunks are passed as structured JSON (title, video number, start/end timestamps, text) in the final prompt to `deepseek-r1`.
+Using semantic embeddings (`bge-m3`) allows the system to retrieve relevant content even when the query uses different words than those appearing in the transcript.
 
 ---
 
@@ -351,7 +321,7 @@ You should see a JSON object with an `embedding` key containing a list of floats
 | 1 | `process_video.py` | Video files in `Videos/` (any ffmpeg-supported format: `.mp4`, `.mkv`, `.avi`, etc.) |
 | 2 | `creating_chunks.py` | MP3 files in `Audios/` named `1.mp3`, `2.mp3`, ... |
 | 3 | `preprocess_json.py` | JSON transcript files in `jsons/` |
-| 4 | `RAG.py` | `embedding.joblib` + user text prompt via stdin |
+| 4 | `RAG.py & RAG_dynamic_K.py` | `embedding.joblib` + user text prompt via stdin |
 
 **Video file naming convention** (for Stage 2 title extraction):
 ```
@@ -469,7 +439,13 @@ The system will return a response like:
                             └────────┬────────┘
                                      │ cosine similarity
                         User Prompt ─┤
-                                     ▼
+                                     ├───────────────┐
+                                     ▼               ▼
+                                    RAG.py      RAG_dynamic_K.py
+                                    (Top-K)      (Dynamic-K)
+                                      │               │
+                                    └──────------───────┘ 
+                                         ▼
                             ┌─────────────────┐
                             │  deepseek-r1    │  ← LLM (Ollama)
                             │  (Ollama)       │
